@@ -5,58 +5,123 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Beta Access</title>
     <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        
         :root {
-            --bg: #0a0a0f;
-            --surface: #13131f;
-            --accent: #5865f2;
-            --accent-glow: rgba(88, 101, 242, 0.4);
-            --text: #e0e0e0;
-            --danger: #ed4245;
+            --bg: #050505;
+            --surface: rgba(255, 255, 255, 0.03);
+            --border: rgba(255, 255, 255, 0.08);
+            --text-primary: #fafafa;
+            --text-secondary: #a1a1aa;
+            --accent: #ffffff;
+            --accent-text: #09090b;
+            --danger: #ef4444;
+            --success: #22c55e;
         }
-        * { margin: 0; padding: 0; box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
         body {
-            background: var(--bg);
-            color: var(--text);
+            background-color: var(--bg);
+            background-image: radial-gradient(circle at 50% 0%, #181825 0%, var(--bg) 60%);
+            color: var(--text-primary);
             height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
             overflow: hidden;
+            padding: 1rem;
         }
+
         .container {
             background: var(--surface);
-            padding: 3rem;
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--border);
             border-radius: 16px;
-            border: 1px solid rgba(255,255,255,0.05);
+            padding: 3rem 2.5rem;
             text-align: center;
-            max-width: 450px;
-            width: 90%;
-            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-            animation: fadeIn 0.6s ease-out;
+            max-width: 420px;
+            width: 100%;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            opacity: 0;
+            transform: translateY(20px);
         }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        
-        .icon { font-size: 3rem; margin-bottom: 1rem; }
-        h1 { font-size: 1.5rem; margin-bottom: 0.5rem; font-weight: 700; }
-        p { color: #888; margin-bottom: 2rem; line-height: 1.5; }
-        
+
+        @keyframes slideUp {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .icon-wrapper {
+            width: 56px;
+            height: 56px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 1.5rem;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .icon-wrapper svg {
+            width: 28px;
+            height: 28px;
+        }
+
+        h1 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            letter-spacing: -0.025em;
+            margin-bottom: 0.75rem;
+        }
+
+        p {
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+            line-height: 1.6;
+            margin-bottom: 2rem;
+        }
+
         .btn {
-            display: inline-block;
-            padding: 12px 24px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            padding: 0.75rem 1.5rem;
             background: var(--accent);
-            color: white;
+            color: var(--accent-text);
             text-decoration: none;
             border-radius: 8px;
             font-weight: 600;
-            transition: all 0.2s;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
             border: none;
             cursor: pointer;
         }
-        .btn:hover { background: #4752c4; box-shadow: 0 0 20px var(--accent-glow); transform: translateY(-2px); }
+
+        .btn:hover {
+            background: #e4e4e7;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(255, 255, 255, 0.1);
+        }
+
+        .btn:active {
+            transform: translateY(0);
+        }
+
+        .denied .icon-wrapper { border-color: rgba(239, 68, 68, 0.2); background: rgba(239, 68, 68, 0.05); }
+        .denied .icon-wrapper svg { color: var(--danger); }
         
-        .denied .icon { color: var(--danger); }
-        .granted .icon { color: #57f287; }
-        
+        .granted .icon-wrapper { border-color: rgba(34, 197, 94, 0.2); background: rgba(34, 197, 94, 0.05); }
+        .granted .icon-wrapper svg { color: var(--success); }
+
         .hidden { display: none; }
     </style>
 </head>
@@ -64,26 +129,32 @@
 
     <!-- ACCESS DENIED VIEW -->
     <div id="denied" class="container denied hidden">
-        <div class="icon">🚫</div>
-        <h1>Access Denied</h1>
-        <p>This area is restricted to authorized beta testers only. Direct access is not permitted.</p>
+        <div class="icon-wrapper">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+        </div>
+        <h1>Access Restricted</h1>
+        <p>This environment is limited to authorized beta testers. Direct navigation is not permitted.</p>
     </div>
 
     <!-- ACCESS GRANTED VIEW -->
     <div id="granted" class="container granted hidden">
-        <div class="icon">✅</div>
-        <h1>Welcome, Beta Tester</h1>
-        <p>You have successfully verified your access. Thank you for helping test the latest builds.</p>
-        <a href="#" class="btn" onclick="alert('Download started!')">Download Beta Build</a>
+        <div class="icon-wrapper">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        </div>
+        <h1>Access Granted</h1>
+        <p>Verification successful. Thank you for testing the latest build. Your feedback shapes the project.</p>
+        <a href="#" class="btn" onclick="alert('Download initialized.'); return false;">Download Beta Build</a>
     </div>
 
     <script>
-        // Check for the secret key in the URL OR a discord referrer
-        const urlParams = new URLSearchParams(window.location.search);
-        const hasKey = urlParams.get('key') === 'sonwyy_beta_2024';
-        const isDiscord = document.referrer.includes('discord.com');
+        const targetReferrer = "discord.com/channels/1578024593996652615/1578393749636259950";
+        const referrer = document.referrer;
 
-        if (hasKey || isDiscord) {
+        if (referrer.includes(targetReferrer)) {
             document.getElementById('granted').classList.remove('hidden');
         } else {
             document.getElementById('denied').classList.remove('hidden');
