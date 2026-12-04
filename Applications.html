@@ -313,17 +313,31 @@ function patchConfig(src, changes){
   return out;
 }
 
-/* ------------------------------ storage ------------------------------ */
+/* ------------------------------ storage ------------------------------
+   wrapped: in sandboxed frames / some webviews, touching localStorage or
+   sessionStorage outright throws a SecurityError — which used to crash the
+   whole admin page. now the app degrades: no drafts/receipts/remember-me,
+   but every page still renders. */
+const ss = {
+  get(k){ try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k, v){ try { sessionStorage.setItem(k, v); } catch {} },
+  del(k){ try { sessionStorage.removeItem(k); } catch {} },
+};
+const ls = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v){ try { localStorage.setItem(k, v); } catch {} },
+  del(k){ try { localStorage.removeItem(k); } catch {} },
+};
 const store = {
   receipts: {
-    get(){ try { return JSON.parse(localStorage.getItem('msc.receipts.v1')) || []; } catch { return []; } },
-    add(r){ const all = this.get(); all.unshift(r); localStorage.setItem('msc.receipts.v1', JSON.stringify(all.slice(0, 20))); },
-    remove(id){ localStorage.setItem('msc.receipts.v1', JSON.stringify(this.get().filter(r => r.id !== id))); },
+    get(){ try { return JSON.parse(ls.get('msc.receipts.v1')) || []; } catch { return []; } },
+    add(r){ const all = this.get(); all.unshift(r); ls.set('msc.receipts.v1', JSON.stringify(all.slice(0, 20))); },
+    remove(id){ ls.set('msc.receipts.v1', JSON.stringify(this.get().filter(r => r.id !== id))); },
   },
   draft: {
-    get(kind){ try { return JSON.parse(localStorage.getItem('msc.draft.' + kind)); } catch { return null; } },
-    set(kind, data){ localStorage.setItem('msc.draft.' + kind, JSON.stringify(data)); },
-    clear(kind){ localStorage.removeItem('msc.draft.' + kind); },
+    get(kind){ try { return JSON.parse(ls.get('msc.draft.' + kind)); } catch { return null; } },
+    set(kind, data){ ls.set('msc.draft.' + kind, JSON.stringify(data)); },
+    clear(kind){ ls.del('msc.draft.' + kind); },
   },
 };
 
@@ -346,13 +360,13 @@ function randomHex(nBytes){
 }
 function adminLinkBase(){ return location.origin + location.pathname; }
 function tokenStore(){
-  try { return JSON.parse(localStorage.getItem('msc.admin.tokens')) || []; } catch { return []; }
+  try { return JSON.parse(ls.get('msc.admin.tokens')) || []; } catch { return []; }
 }
 function saveToken(t, exp){
   const now = Date.now();
   const rest = tokenStore().filter(x => x.exp > now);
   rest.push({ t, exp });
-  localStorage.setItem('msc.admin.tokens', JSON.stringify(rest.slice(-3)));
+  ls.set('msc.admin.tokens', JSON.stringify(rest.slice(-3)));
 }
 function tokenValid(t){
   const now = Date.now();
@@ -373,20 +387,35 @@ function tickerEmbed(live, link, expAt){
     timestamp: new Date(expAt).toISOString(),
   };
 }
+let tickerError = '';
+
 async function tickerSend(live, link, expAt){
   const url = CONFIG.WEBHOOK_URL;
-  if (!url) return;
+  if (!url) return false;
   const payload = JSON.stringify({ username: 'MSC applications', embeds: [tickerEmbed(live, link, expAt)] });
   try {
     if (tickerMsgId){                                   // edit the existing embed
       const res = await fetch(url + '/messages/' + tickerMsgId, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: payload });
-      if (!res.ok) tickerMsgId = null;                  // message deleted → post a fresh one next tick
+      if (res.ok) return true;
+      if (res.status === 404) tickerMsgId = null;       // embed got deleted → re-post next tick
+      return false;
     } else {                                            // first post (or re-post after deletion)
       const res = await fetch(url + '?wait=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
-      if (res.ok){ const j = await res.json().catch(() => null); if (j && j.id) tickerMsgId = j.id; }
+      if (res.ok){ const j = await res.json().catch(() => null); if (j && j.id) tickerMsgId = j.id; return true; }
+      return false;
     }
-  } catch {}
+  } catch { return false; }                             // network blocked / offline
 }
+
+function paintTickerStatus(){
+  const el = document.getElementById('ticker-status');
+  if (!el) return;
+  if (tickerError){ el.textContent = tickerError; return; }
+  if (!tickerTimer){ el.textContent = 'broadcast off — entry links dead'; return; }
+  const s = Math.max(0, Math.ceil((tickerNextAt - Date.now()) / 1000));
+  el.textContent = 'live — next link lands in ' + s + 's';
+}
+
 function startTicker(){
   if (tickerTimer) return;
   const tick = () => {
@@ -394,24 +423,21 @@ function startTicker(){
     const exp = Date.now() + 35000;
     saveToken(token, exp);
     tickerNextAt = Date.now() + 10000;
-    tickerSend(true, adminLinkBase() + '#/admin?t=' + token, exp);
+    tickerSend(true, adminLinkBase() + '#/admin?t=' + token, exp).then(ok => {
+      tickerError = ok ? '' : 'couldn\'t reach discord from this page — it has no internet (the in-chat preview is sandboxed; open the live site or the downloaded file in a real browser tab).';
+      paintTickerStatus();
+    });
   };
   tick();
   tickerTimer = setInterval(tick, 10000);
-  tickerCountdown = setInterval(() => {
-    const el = document.getElementById('ticker-status');
-    if (el){
-      const s = Math.max(0, Math.ceil((tickerNextAt - Date.now()) / 1000));
-      el.textContent = 'live — next link lands in ' + s + 's';
-    }
-  }, 1000);
+  tickerCountdown = setInterval(paintTickerStatus, 1000);
+  paintTickerStatus();
 }
 function stopTicker(announce){
   clearInterval(tickerTimer); clearInterval(tickerCountdown);
   tickerTimer = null; tickerCountdown = null;
   if (announce && tickerMsgId) tickerSend(false);
-  const el = document.getElementById('ticker-status');
-  if (el) el.textContent = 'broadcast off — the embed in discord went red';
+  paintTickerStatus();
 }
 
 /* ------------------------------ form schemas ------------------------------ */
@@ -887,6 +913,8 @@ function expiredLinkView(){
 }
 
 /* ------------------------------ admin ------------------------------ */
+let adminUnlocked = false;   // survives even where sessionStorage is blocked (sandboxed frames)
+
 function adminGateView(){
   return `
   <div class="gate">
@@ -929,6 +957,7 @@ function adminPanelView(){
         <button class="btn" id="ticker-btn" type="button">…</button>
         <span class="saved" id="ticker-status">…</span>
       </div>
+      <div class="saved" id="ticker-hint"></div>
     </div>
   </section>
   <section class="section">
@@ -965,7 +994,8 @@ function wireAdmin(){
       const key = document.getElementById('gate-key').value;
       const err = document.getElementById('gate-err');
       if (sha256hex(key) === CONFIG.ADMIN_KEY_HASH){
-        sessionStorage.setItem('msc.admin.ok', '1');
+        adminUnlocked = true;
+        ss.set('msc.admin.ok', '1');
         render();
       } else {
         err.textContent = 'nope. wrong key.';
@@ -979,23 +1009,27 @@ function wireAdmin(){
 
   document.getElementById('lock').addEventListener('click', () => {
     stopTicker(true);
-    sessionStorage.removeItem('msc.admin.ok');
+    adminUnlocked = false;
+    ss.del('msc.admin.ok');
+    ls.set('msc.admin.tokens', '[]');   // kill every live token — including the one sitting in the URL
+    try { history.replaceState(null, '', '#/admin'); } catch {}   // scrub the entry token from the address bar
     render();
   });
 
   // live admin link broadcast — auto-runs while the panel is open
   const tickerBtn = document.getElementById('ticker-btn');
-  const tickerStatus = document.getElementById('ticker-status');
   const syncTickerBtn = () => {
     if (!tickerBtn) return;
     tickerBtn.textContent = tickerTimer ? 'Stop broadcast' : 'Start broadcast';
-    if (tickerStatus) tickerStatus.textContent = tickerTimer ? 'live — next link lands soon' : 'broadcast off — entry links dead';
   };
   tickerBtn.addEventListener('click', () => {
+    tickerError = '';
     if (tickerTimer) stopTicker(true);
     else startTicker();
     syncTickerBtn();
   });
+  const hint = document.getElementById('ticker-hint');
+  if (hint && location.protocol !== 'https:') hint.textContent = 'local copy — the embed still arrives from a downloaded file, but the one-click entry link only works on the live site.';
   startTicker();          // broadcast runs whenever the control room is open
   syncTickerBtn();
 
@@ -1106,10 +1140,11 @@ function render(){
   else if (h.startsWith('#/sent/')){ content = sentView(h.slice('#/sent/'.length)); }
   else if (h.startsWith('#/admin')){
     const q = h.slice('#/admin'.length);
-    let unlocked = sessionStorage.getItem('msc.admin.ok') === '1';
+    let unlocked = adminUnlocked || ss.get('msc.admin.ok') === '1';
     if (!unlocked && q.startsWith('?t=')){
       if (tokenValid(q.slice(3))){
-        sessionStorage.setItem('msc.admin.ok', '1');
+        adminUnlocked = true;
+        ss.set('msc.admin.ok', '1');
         unlocked = true;
       } else {
         if (tickerTimer) stopTicker(false);
@@ -1140,5 +1175,5 @@ render();
 /* little test seam — harmless, used by automated checks */
 window.__msc = { CONFIG, patchConfig, sha256hex, SCHEMAS, validate, sentences };
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a64c12dced8f51d2',t:'MTc5NjQwMDU0Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a64c12dced8f51d2',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a64c33f7be2811e7',t:'MTc5NjQwMTkwMw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a64c33f7be2811e7',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
